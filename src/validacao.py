@@ -36,10 +36,6 @@ def general(x, tax, text):
 
         seen.add(macro)
 
-        for micro in e["MICROASSUNTOS"]:
-            if micro not in tax[macro]["MICROASSUNTOS"]:
-                raise ValueError(f"Microassunto inválido: {micro}")
-
         evidence(e["EVIDENCIAS"], text)
 
         if not e["EVIDENCIAS"]:

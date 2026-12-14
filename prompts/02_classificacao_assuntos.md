@@ -1,12 +1,21 @@
 # Objetivo
 
-Classifique todos os macroassuntos e microassuntos pertinentes à norma, considerando sua interpretação e a taxonomia fornecida.
+Classifique a norma em todos os macroassuntos pertinentes,
+considerando sua interpretação e a taxonomia fornecida.
 
-Utilize exclusivamente os nomes cadastrados na taxonomia.
+Utilize as descrições e os microassuntos exclusivamente
+como contexto semântico para compreender a abrangência
+de cada macroassunto.
 
-Uma norma pode possuir múltiplos macroassuntos e microassuntos.
+Não classifique a norma em microassuntos.
 
-Fundamente cada classificação nas informações disponíveis. As evidências podem ser sintetizadas. Não invente informações nem classificações.
+Uma norma pode ser enquadrada em múltiplos macroassuntos.
+
+Utilize exatamente os nomes dos macroassuntos cadastrados
+na taxonomia.
+
+Fundamente cada classificação nas informações disponíveis.
+Não invente informações.
 
 Retorne exclusivamente um JSON:
 
@@ -14,7 +23,6 @@ Retorne exclusivamente um JSON:
     "CLASSIFICACOES": [
         {
             "MACROASSUNTO": "",
-            "MICROASSUNTOS": [],
             "EVIDENCIAS": []
         }
     ]
