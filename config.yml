@@ -1,9 +1,26 @@
 model: institucional
+
 sdk_factory: "sdk_local:criar_sdk"
+
 revision: conditional
+
 fb_mode: exclusive
+
 max_attempts: 3
+
 max_chars: 100000
+
+max_workers_normas: 4
+
+max_workers_areas: 16
+
 columns:
-  geral: {macro: MACROASSUNTO, description: DESCRICAO, micro: MICROASSUNTO}
-  fb: {macro: MACROASSUNTO, micro: MICROASSUNTO, topic: TOPICO}
+  geral:
+    macro: MACROASSUNTO
+    description: MACROASSUNTO_DESCR
+    micro: MICROASSUNTO
+
+  fb:
+    macro: MACROASSUNTO
+    micro: MICROASSUNTO
+    topic: EXIGENCIA

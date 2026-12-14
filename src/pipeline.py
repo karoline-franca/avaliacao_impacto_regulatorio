@@ -1,7 +1,9 @@
-import json
 import logging
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
 import pandas as pd
+
 from tqdm import tqdm
 
 from .utils import (
@@ -13,6 +15,7 @@ from .utils import (
 
 from . import validacao as v
 
+
 COLS = [
     "ID_NORMA",
     "RESUMO",
@@ -20,12 +23,10 @@ COLS = [
     "STRING",
     "NEGOCIO",
     "ID_NEGOCIO",
-    "LOCALIDADE",
-    "MUNICIPIO",
-    "ESTADO",
     "AVALIACAO_IMPACTO",
     "JUSTIFICATIVA"
 ]
+
 
 class Pipeline:
 
@@ -36,6 +37,7 @@ class Pipeline:
         self.llm = llm
 
         d = root / "data"
+
         self.normas = read_json(
             d / "normas_triadas.json"
         )
@@ -61,54 +63,189 @@ class Pipeline:
 
         if v.FB not in self.general:
             raise ValueError(
-                "Funcionamento Bancário ausente "
-                "da taxonomia geral."
+                "Funcionamento Bancário ausente da taxonomia geral"
             )
 
-        if config["fb_mode"] not in ("exclusive", "mixed"):
-            raise ValueError(
-                "Modo de Funcionamento Bancário inválido."
+        self.workers_normas = config["max_workers_normas"]
+        self.workers_areas = config["max_workers_areas"]
+
+        if min(self.workers_normas, self.workers_areas) < 1:
+            raise ValueError("Número de workers inválido")
+
+
+    def avaliar_area(
+        self,
+        id_norma,
+        text,
+        summary,
+        macros,
+        subjects,
+        interp,
+        area,
+        force=False
+    ):
+
+        call = self.llm.call
+
+        ctx = {
+            "INTERPRETACAO": interp,
+            "ASSUNTOS": subjects,
+            "AREA": area
+        }
+
+        corr = call(
+            "06_correlacao_norma_area",
+            ctx,
+            lambda x: v.correlation(x, text, area)
+        )
+
+        decision = call(
+            "07_avaliacao_impacto",
+            {**ctx, "CORRELACAO": corr},
+            lambda x: v.decision(x, text)
+        )
+
+        review = (
+            force
+            or self.cfg["revision"] == "all"
+            or (
+                self.cfg["revision"] == "conditional"
+                and (
+                    corr["LACUNAS"]
+                    or (
+                        corr["FAVORAVEIS"]
+                        and (
+                            corr["CONTRARIAS"]
+                            or decision["AVALIACAO_IMPACTO"]
+                            == "NAO_IMPACTA"
+                        )
+                    )
+                )
+            )
+        )
+
+        if review:
+
+            decision = call(
+                "08_revisao_impacto",
+                {
+                    **ctx,
+                    "CORRELACAO": corr,
+                    "DECISAO": decision,
+                    "INTEIRO_TEOR": text
+                },
+                lambda x: v.decision(x, text)
             )
 
-        if config["revision"] not in (
-            "all",
-            "conditional",
-            "none"
-        ):
-            raise ValueError(
-                "Estratégia de revisão inválida."
+        return {
+            "ID_NORMA": id_norma,
+            "RESUMO": summary,
+            "MACROASSUNTO": "; ".join(macros),
+            "STRING": area["STRING"],
+            "NEGOCIO": area["NEGOCIO"],
+            "ID_NEGOCIO": None,
+            "AVALIACAO_IMPACTO": decision["AVALIACAO_IMPACTO"],
+            "JUSTIFICATIVA": decision["JUSTIFICATIVA"]
+        }
+
+
+    def distribuir_fb(self, id_norma, summary):
+
+        justificativa = (
+            "A norma foi enquadrada na taxonomia especializada "
+            "de Funcionamento Bancário e sua distribuição a esta "
+            "área decorre da regra institucional de encaminhamento "
+            "aplicável às áreas do catálogo específico."
+        )
+
+        return [
+            {
+                "ID_NORMA": id_norma,
+                "RESUMO": summary,
+                "MACROASSUNTO": v.FB,
+                "STRING": None,
+                "NEGOCIO": area["NEGOCIO"],
+                "ID_NEGOCIO": area["ID_NEGOCIO"],
+                "AVALIACAO_IMPACTO": "IMPACTA",
+                "JUSTIFICATIVA": justificativa
+            }
+            for area in self.fb.values()
+        ]
+
+
+    def avaliar_areas(
+        self,
+        id_norma,
+        text,
+        summary,
+        subjects,
+        interp,
+        force=False
+    ):
+
+        macros = [
+            e["MACROASSUNTO"]
+            for e in subjects
+        ]
+
+        if not macros:
+            raise ValueError("Nenhum macroassunto válido")
+
+        futures = {
+            self.executor_areas.submit(
+                self.avaliar_area,
+                id_norma,
+                text,
+                summary,
+                macros,
+                subjects,
+                interp,
+                area,
+                force
+            ): key
+            for key, area in self.areas.items()
+        }
+
+        rows = []
+        errors = []
+
+        for future in as_completed(futures):
+
+            try:
+                rows.append(future.result())
+
+            except Exception as exc:
+
+                key = futures[future]
+
+                logging.error(
+                    "Norma %s | Área %s | %s",
+                    id_norma,
+                    key,
+                    exc
+                )
+
+                errors.append(key)
+
+        if errors:
+            raise RuntimeError(
+                f"{len(errors)} áreas não avaliadas na norma {id_norma}"
             )
 
-        logging.info(
-            "Normas carregadas: %s",
-            len(self.normas)
-        )
+        return rows
 
-        logging.info(
-            "Áreas do catálogo geral: %s",
-            len(self.areas)
-        )
 
-        logging.info(
-            "Áreas de Funcionamento Bancário: %s",
-            len(self.fb)
-        )
-
-    def process(self, id, text):
+    def process(self, id_norma, text):
 
         call = self.llm.call
 
         interp = call(
             "01_interpretacao_norma",
-            {
-                "INTEIRO_TEOR": text
-            },
+            {"INTEIRO_TEOR": text},
             lambda x: v.interpretation(x, text)
         )
 
-        base = {
-            "INTERPRETACAO": interp
-        }
+        base = {"INTERPRETACAO": interp}
 
         g = call(
             "02_classificacao_assuntos",
@@ -116,11 +253,7 @@ class Pipeline:
                 **base,
                 "TAXONOMIA": self.general
             },
-            lambda x: v.general(
-                x,
-                self.general,
-                text
-            )
+            lambda x: v.general(x, self.general, text)
         )
 
         f = call(
@@ -130,11 +263,7 @@ class Pipeline:
                 "DEFINICAO": self.general[v.FB],
                 "TAXONOMIA": self.special
             },
-            lambda x: v.special(
-                x,
-                self.special,
-                text
-            )
+            lambda x: v.special(x, self.special, text)
         )
 
         original_g = any(
@@ -154,254 +283,39 @@ class Pipeline:
                     "ESPECIALIZADA": f,
                     "TAXONOMIA": self.special
                 },
-                lambda x: v.special(
-                    x,
-                    self.special,
-                    text
-                )
+                lambda x: v.special(x, self.special, text)
             )
 
         summary = call(
             "05_resumo_norma",
-            {
-                "INTEIRO_TEOR": text
-            },
-            lambda x: v.words(
-                x["RESUMO"],
-                40,
-                50
-            )
+            {"INTEIRO_TEOR": text},
+            lambda x: v.words(x["RESUMO"], 40, 50)
         )["RESUMO"]
 
-        def evaluate(f, force=False):
+        if f["FUNCIONAMENTO_BANCARIO"]:
 
-            subjects = [
-                e
-                for e in g["CLASSIFICACOES"]
-                if e["MACROASSUNTO"] != v.FB
-            ]
+            return self.distribuir_fb(
+                id_norma,
+                summary
+            )
 
-            macros = [
-                e["MACROASSUNTO"]
-                for e in subjects
-            ]
+        subjects = [
+            e for e in g["CLASSIFICACOES"]
+            if e["MACROASSUNTO"] != v.FB
+        ]
 
-            is_fb = f["FUNCIONAMENTO_BANCARIO"]
-
-            if is_fb:
-                macros.append(v.FB)
-
-            if not macros:
-                raise ValueError(
-                    "Nenhum macroassunto válido."
-                )
-
-            macroassunto = "; ".join(macros)
-
-            rows = []
-            audit = []
-
-            if is_fb:
-
-                logging.info(
-                    "Norma %s enquadrada em "
-                    "Funcionamento Bancário.",
-                    id
-                )
-
-                justificativa = (
-                    "A norma foi enquadrada na taxonomia "
-                    "especializada de Funcionamento Bancário "
-                    "e sua distribuição a esta área decorre "
-                    "da regra institucional de encaminhamento "
-                    "aplicável às áreas do catálogo específico."
-                )
-
-                v.words(
-                    justificativa,
-                    25,
-                    40
-                )
-
-                for id_negocio, area in self.fb.items():
-
-                    rows.append({
-                        "ID_NORMA": id,
-                        "RESUMO": summary,
-                        "MACROASSUNTO": macroassunto,
-                        "STRING": None,
-                        "NEGOCIO": area["NEGOCIO"],
-                        "ID_NEGOCIO": id_negocio,
-                        "LOCALIDADE": area["LOCALIDADE"],
-                        "MUNICIPIO": area["MUNICIPIO"],
-                        "ESTADO": area["ESTADO"],
-                        "AVALIACAO_IMPACTO": "IMPACTA",
-                        "JUSTIFICATIVA": justificativa
-                    })
-
-                    audit.append({
-                        "ID_NORMA": id,
-                        "STRING": None,
-                        "NEGOCIO": area["NEGOCIO"],
-                        "ID_NEGOCIO": id_negocio,
-                        "LOCALIDADE": area["LOCALIDADE"],
-                        "MUNICIPIO": area["MUNICIPIO"],
-                        "ESTADO": area["ESTADO"],
-                        "TIPO_DISTRIBUICAO":
-                            "FUNCIONAMENTO_BANCARIO",
-                        "CORRELACAO": None,
-                        "INICIAL": "IMPACTA",
-                        "FINAL": "IMPACTA"
-                    })
-
-                logging.info(
-                    "Norma %s distribuída automaticamente "
-                    "para %s negócios de Funcionamento Bancário.",
-                    id,
-                    len(self.fb)
-                )
-
-                if self.cfg["fb_mode"] == "exclusive":
-
-                    return rows, audit
-
-            for key, area in self.areas.items():
-
-                string = key[0]
-                negocio = key[1]
-
-                ctx = {
-                    **base,
-                    "ASSUNTOS": subjects,
-                    "AREA": area
-                }
-
-                corr = call(
-                    "06_correlacao_norma_area",
-                    ctx,
-                    lambda x: v.correlation(
-                        x,
-                        text,
-                        area
-                    )
-                )
-
-                decision = call(
-                    "07_avaliacao_impacto",
-                    {
-                        **ctx,
-                        "CORRELACAO": corr
-                    },
-                    lambda x: v.decision(
-                        x,
-                        text
-                    )
-                )
-
-                initial = decision.copy()
-
-                review = (
-                    force
-
-                    or self.cfg["revision"] == "all"
-
-                    or (
-                        self.cfg["revision"] == "conditional"
-
-                        and (
-                            corr["LACUNAS"]
-
-                            or (
-                                corr["FAVORAVEIS"]
-
-                                and (
-                                    corr["CONTRARIAS"]
-
-                                    or decision[
-                                        "AVALIACAO_IMPACTO"
-                                    ] == "NAO_IMPACTA"
-                                )
-                            )
-                        )
-                    )
-                )
-
-                if review:
-
-                    decision = call(
-                        "08_revisao_impacto",
-                        {
-                            **ctx,
-                            "CORRELACAO": corr,
-                            "DECISAO": decision,
-                            "INTEIRO_TEOR": text
-                        },
-                        lambda x: v.decision(
-                            x,
-                            text
-                        )
-                    )
-
-                audit.append({
-                    "ID_NORMA": id,
-                    "STRING": string,
-                    "NEGOCIO": negocio,
-                    "ID_NEGOCIO": None,
-                    "LOCALIDADE": None,
-                    "MUNICIPIO": None,
-                    "ESTADO": None,
-                    "TIPO_DISTRIBUICAO": "CONVENCIONAL",
-                    "CORRELACAO": json.dumps(
-                        corr,
-                        ensure_ascii=False
-                    ),
-                    "INICIAL": initial[
-                        "AVALIACAO_IMPACTO"
-                    ],
-                    "FINAL": decision[
-                        "AVALIACAO_IMPACTO"
-                    ]
-                })
-
-                v.words(
-                    decision["JUSTIFICATIVA"],
-                    25,
-                    40
-                )
-
-                rows.append({
-                    "ID_NORMA": id,
-                    "RESUMO": summary,
-                    "MACROASSUNTO": macroassunto,
-                    "STRING": string,
-                    "NEGOCIO": negocio,
-                    "ID_NEGOCIO": None,
-                    "LOCALIDADE": None,
-                    "MUNICIPIO": None,
-                    "ESTADO": None,
-                    "AVALIACAO_IMPACTO": decision[
-                        "AVALIACAO_IMPACTO"
-                    ],
-                    "JUSTIFICATIVA": decision[
-                        "JUSTIFICATIVA"
-                    ]
-                })
-
-            return rows, audit
-
-        rows, audit = evaluate(f)
-        possui_impacto = any(
-            r["AVALIACAO_IMPACTO"] == "IMPACTA"
-            for r in rows
+        rows = self.avaliar_areas(
+            id_norma,
+            text,
+            summary,
+            subjects,
+            interp
         )
 
-        if not possui_impacto:
-
-            logging.warning(
-                "Norma %s sem negócios impactados. "
-                "Iniciando reavaliação de cobertura.",
-                id
-            )
+        if not any(
+            r["AVALIACAO_IMPACTO"] == "IMPACTA"
+            for r in rows
+        ):
 
             f = call(
                 "09_reavaliacao_cobertura",
@@ -411,152 +325,126 @@ class Pipeline:
                     "ESPECIALIZADA": f,
                     "TAXONOMIA": self.special
                 },
-                lambda x: v.special(
-                    x,
-                    self.special,
-                    text
-                )
+                lambda x: v.special(x, self.special, text)
             )
 
-            rows, audit_reavaliacao = evaluate(
-                f,
+            if f["FUNCIONAMENTO_BANCARIO"]:
+
+                return self.distribuir_fb(
+                    id_norma,
+                    summary
+                )
+
+            rows = self.avaliar_areas(
+                id_norma,
+                text,
+                summary,
+                subjects,
+                interp,
                 force=True
             )
 
-            for item in audit:
-                item["ETAPA_AVALIACAO"] = "INICIAL"
-
-            for item in audit_reavaliacao:
-                item["ETAPA_AVALIACAO"] = "REAVALIACAO"
-
-            audit.extend(audit_reavaliacao)
-
-        else:
-
-            for item in audit:
-                item["ETAPA_AVALIACAO"] = "INICIAL"
-
-        possui_impacto = any(
+        if not any(
             r["AVALIACAO_IMPACTO"] == "IMPACTA"
             for r in rows
-        )
+        ):
 
-        exception = None
-
-        if not possui_impacto:
-
-            exception = (
-                "Sem destinatários: "
-                "revisão humana obrigatória."
+            logging.warning(
+                "Norma %s sem áreas impactadas",
+                id_norma
             )
 
-        theme = {
-            "ID_NORMA": id,
-            "GERAL": json.dumps(
-                g,
-                ensure_ascii=False
-            ),
-            "FB_GERAL": original_g,
-            "FB_ESPECIALIZADO": original_f,
-            "FB_FINAL": f["FUNCIONAMENTO_BANCARIO"],
-            "DETALHES": json.dumps(
-                f,
-                ensure_ascii=False
-            )
-        }
+        return rows
 
-        return rows, audit, theme, exception
 
     def run(self, ids=None):
 
-        rows = []
-        audit = []
-        themes = []
-        exceptions = []
-
-        normas_processar = (
-            ids
-            if ids is not None
-            else self.normas
+        ids = list(
+            ids if ids is not None else self.normas
         )
 
-        for id in tqdm(
-            normas_processar,
-            desc="Normas"
-        ):
+        rows = []
+        errors = []
 
-            try:
+        with ThreadPoolExecutor(
+            max_workers=self.workers_areas
+        ) as executor_areas:
 
-                r, a, t, e = self.process(
-                    id,
-                    self.normas[id]
-                )
+            self.executor_areas = executor_areas
 
-                rows.extend(r)
-                audit.extend(a)
-                themes.append(t)
+            with ThreadPoolExecutor(
+                max_workers=self.workers_normas
+            ) as executor_normas:
 
-                if e:
+                futures = {
+                    executor_normas.submit(
+                        self.process,
+                        id_norma,
+                        self.normas[id_norma]
+                    ): id_norma
+                    for id_norma in ids
+                }
 
-                    exceptions.append({
-                        "ID_NORMA": id,
-                        "MOTIVO": e
-                    })
+                for future in tqdm(
+                    as_completed(futures),
+                    total=len(futures),
+                    desc="Normas processadas"
+                ):
 
-            except Exception as exc:
+                    id_norma = futures[future]
 
-                logging.exception(
-                    "Falha na norma %s",
-                    id
-                )
+                    try:
+                        rows.extend(future.result())
 
-                exceptions.append({
-                    "ID_NORMA": id,
-                    "MOTIVO": str(exc)
-                })
+                    except Exception as exc:
+
+                        logging.exception(
+                            "Falha na norma %s",
+                            id_norma
+                        )
+
+                        errors.append({
+                            "ID_NORMA": id_norma,
+                            "MOTIVO": str(exc)
+                        })
+
+        if not rows:
+            raise RuntimeError(
+                "Nenhuma norma processada. Consulte os logs."
+            )
 
         df = pd.DataFrame(
             rows,
             columns=COLS
-        )
+        ).astype("string")
 
-        df_convencional = df[
-            df["ID_NEGOCIO"].isna()
-        ]
-
-        df_fb = df[
-            df["ID_NEGOCIO"].notna()
-        ]
-
-        if df_convencional.duplicated(
-            subset=[
-                "ID_NORMA",
-                "STRING",
-                "NEGOCIO"
-            ]
-        ).any():
-
-            raise ValueError(
-                "Duplicidade encontrada nos resultados "
-                "do catálogo geral."
-            )
+        df_fb = df[df["ID_NEGOCIO"].notna()]
+        df_conv = df[df["ID_NEGOCIO"].isna()]
 
         if df_fb.duplicated(
-            subset=[
-                "ID_NORMA",
-                "ID_NEGOCIO"
-            ]
+            ["ID_NORMA", "ID_NEGOCIO"]
         ).any():
 
             raise ValueError(
-                "Duplicidade encontrada nos resultados "
-                "de Funcionamento Bancário."
+                "Duplicidade no catálogo de Funcionamento Bancário"
             )
+
+        if df_conv.duplicated(
+            ["ID_NORMA", "STRING", "NEGOCIO"]
+        ).any():
+
+            raise ValueError(
+                "Duplicidade no catálogo convencional"
+            )
+
+        df = df.sort_values(
+            ["ID_NORMA", "STRING", "NEGOCIO", "ID_NEGOCIO"]
+        ).reset_index(drop=True)
 
         path = (
             self.root
             / "outputs"
-            / "avaliacoes_impacto.xlsx"
+            / "avaliacoes_impacto.parquet"
         )
 
         path.parent.mkdir(
@@ -564,99 +452,11 @@ class Pipeline:
             exist_ok=True
         )
 
-        df_themes = pd.DataFrame(themes)
-
-        df_audit = pd.DataFrame(audit)
-
-        df_exceptions = pd.DataFrame(
-            exceptions,
-            columns=[
-                "ID_NORMA",
-                "MOTIVO"
-            ]
-        )
-
-        with pd.ExcelWriter(
+        df.to_parquet(
             path,
-            engine="openpyxl"
-        ) as writer:
-
-            frames = [
-                (
-                    "AVALIACOES_IMPACTO",
-                    df
-                ),
-                (
-                    "CLASSIFICACAO_TEMATICA",
-                    df_themes
-                ),
-                (
-                    "AUDITORIA",
-                    df_audit
-                ),
-                (
-                    "EXCECOES",
-                    df_exceptions
-                )
-            ]
-
-            for name, frame in frames:
-
-                frame.to_excel(
-                    writer,
-                    sheet_name=name,
-                    index=False
-                )
-
-                ws = writer.sheets[name]
-                ws.freeze_panes = "A2"
-                ws.auto_filter.ref = ws.dimensions
-
-                for row in ws.iter_rows():
-
-                    for cell in row:
-
-                        if cell.data_type == "f":
-
-                            cell.data_type = "s"
-
-        logging.info(
-            "Total de avaliações: %s",
-            len(df)
+            engine="pyarrow",
+            compression="snappy",
+            index=False
         )
 
-        logging.info(
-            "Avaliações convencionais: %s",
-            len(df_convencional)
-        )
-
-        logging.info(
-            "Distribuições de Funcionamento Bancário: %s",
-            len(df_fb)
-        )
-
-        logging.info(
-            "Total de negócios impactados por norma: %s",
-            (
-                df["AVALIACAO_IMPACTO"] == "IMPACTA"
-            ).sum()
-        )
-
-        logging.info(
-            "Total de avaliações negativas: %s",
-            (
-                df["AVALIACAO_IMPACTO"] == "NAO_IMPACTA"
-            ).sum()
-        )
-
-        logging.info(
-            "Total de exceções: %s",
-            len(exceptions)
-        )
-
-        logging.info(
-            "Arquivo exportado: %s",
-            path
-        )
-
-        return path, exceptions
+        return path, errors
