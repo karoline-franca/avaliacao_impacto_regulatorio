@@ -93,17 +93,29 @@ class Pipeline:
             "AREA": area
         }
 
-        corr = call(
+        def validar(x):
+            v.correlation(x, text, area)
+            v.decision(x, text)
+
+        result = call(
             "06_correlacao_norma_area",
             ctx,
-            lambda x: v.correlation(x, text, area)
+            validar
         )
 
-        decision = call(
-            "07_avaliacao_impacto",
-            {**ctx, "CORRELACAO": corr},
-            lambda x: v.decision(x, text)
-        )
+        corr = {
+            key: result[key]
+            for key in ["FAVORAVEIS", "CONTRARIAS", "LACUNAS"]
+        }
+
+        decision = {
+            key: result[key]
+            for key in [
+                "AVALIACAO_IMPACTO",
+                "JUSTIFICATIVA",
+                "EVIDENCIAS"
+            ]
+        }
 
         review = (
             force

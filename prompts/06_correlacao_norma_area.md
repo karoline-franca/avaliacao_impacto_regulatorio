@@ -1,6 +1,10 @@
 # Objetivo
 
-Compare norma e área considerando os seguintes aspectos:
+Compare norma e área e classifique IMPACTA ou NAO_IMPACTA para o par norma-área.
+
+Considere a interpretação normativa, os macroassuntos e microassuntos identificados e a descrição da área.
+
+Avalie as relações entre:
 
 - Produtos e serviços.
 - Processos e atividades.
@@ -11,11 +15,20 @@ Compare norma e área considerando os seguintes aspectos:
 
 Identifique relações favoráveis e contrárias à existência de impacto, além de eventuais lacunas de informação.
 
-Fundamente as relações na interpretação normativa e na descrição da área. As evidências podem ser sintetizadas.
+Classifique exclusivamente como:
 
-Não invente atribuições, obrigações ou relações de impacto.
+- IMPACTA: existe relação fundamentada de impacto direto ou indireto entre a norma e as atribuições da área.
+- NAO_IMPACTA: não existe relação suficientemente fundamentada.
 
-Retorne exclusivamente um JSON:
+Priorize a identificação de impactos relevantes, evitando falsos negativos, sem estabelecer relações genéricas ou especulativas.
+
+Fundamente sua decisão exclusivamente nas informações fornecidas. As evidências podem ser sintetizadas, desde que preservem o significado original.
+
+Apresente uma justificativa objetiva de 25 a 40 palavras.
+
+Utilize listas vazias quando não houver relações favoráveis, contrárias ou lacunas.
+
+Retorne exclusivamente um JSON com a seguinte estrutura:
 
 {
     "FAVORAVEIS": [
@@ -30,5 +43,10 @@ Retorne exclusivamente um JSON:
             "AREA": ""
         }
     ],
-    "LACUNAS": []
+    "LACUNAS": [],
+    "AVALIACAO_IMPACTO": "",
+    "JUSTIFICATIVA": "",
+    "EVIDENCIAS": []
 }
+
+O campo AVALIACAO_IMPACTO deve conter exatamente IMPACTA ou NAO_IMPACTA.
