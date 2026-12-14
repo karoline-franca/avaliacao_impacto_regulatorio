@@ -16,6 +16,57 @@ def areas(path):
     if not out: raise ValueError('Catálogo vazio')
     return out
 
+def areas_funcionamento_bancario(path):
+
+    raw = read_json(path)
+    out = {}
+
+    if not isinstance(raw, list):
+        raise ValueError(
+            "O catálogo de Funcionamento Bancário deve ser uma lista."
+        )
+
+    campos = [
+        "ID_NEGOCIO",
+        "NEGOCIO",
+        "LOCALIDADE",
+        "MUNICIPIO",
+        "ESTADO"
+    ]
+
+    for area in raw:
+
+        for campo in campos:
+            if campo not in area:
+                raise ValueError(
+                    f"Campo obrigatório ausente: {campo}"
+                )
+
+        id_negocio = str(area["ID_NEGOCIO"]).strip()
+
+        if not id_negocio:
+            raise ValueError("ID_NEGOCIO vazio.")
+
+        if id_negocio in out:
+            raise ValueError(
+                f"ID_NEGOCIO duplicado: {id_negocio}"
+            )
+
+        out[id_negocio] = {
+            "ID_NEGOCIO": id_negocio,
+            "NEGOCIO": area["NEGOCIO"],
+            "LOCALIDADE": area["LOCALIDADE"],
+            "MUNICIPIO": area["MUNICIPIO"],
+            "ESTADO": area["ESTADO"]
+        }
+
+    if not out:
+        raise ValueError(
+            "Catálogo de Funcionamento Bancário vazio."
+        )
+
+    return out
+
 def taxonomy(path, columns, special=False):
     df = pd.read_excel(path, dtype=str).fillna('')
     missing = set(columns.values())-set(df.columns)
