@@ -8,16 +8,23 @@ Verifique possíveis impactos ignorados ou relações de impacto indevidamente e
 
 Mantenha ou altere a decisão anterior conforme as informações disponíveis.
 
-Não invente informações para sustentar uma classificação.
+Classifique exclusivamente como:
 
-Apresente uma justificativa objetiva de 25 a 40 palavras e evidências que fundamentem a decisão final.
+- IMPACTA: existe relação fundamentada de impacto.
+- NAO_IMPACTA: não existe relação suficientemente fundamentada.
+
+Utilize exatamente um desses dois valores, sem acentos, espaços adicionais ou variações.
+
+Não invente informações.
+
+Apresente uma justificativa de 25 a 40 palavras e evidências que fundamentem a decisão final.
 
 As evidências podem ser sintetizadas.
 
 Retorne exclusivamente um JSON:
 
 {
-    "AVALIACAO_IMPACTO": "",
+    "AVALIACAO_IMPACTO": "IMPACTA ou NAO_IMPACTA",
     "JUSTIFICATIVA": "",
     "EVIDENCIAS": []
 }

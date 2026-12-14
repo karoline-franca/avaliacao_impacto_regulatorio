@@ -88,7 +88,9 @@ def correlation(x, text, area):
 
 def decision(x, text):
     if x["AVALIACAO_IMPACTO"] not in ("IMPACTA", "NAO_IMPACTA"):
-        raise ValueError("Classificação inválida")
+        raise ValueError(
+            f"Classificação inválida: {x['AVALIACAO_IMPACTO']!r}"
+        )
 
     words(x["JUSTIFICATIVA"], 25, 40)
     evidence(x["EVIDENCIAS"], text)
