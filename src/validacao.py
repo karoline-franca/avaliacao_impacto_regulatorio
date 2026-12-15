@@ -2,8 +2,8 @@ FB = "FUNCIONAMENTO BANCARIO"
 
 
 def words(text, low, high):
-    if not isinstance(text, str) or not low <= len(text.split()) <= high:
-        raise ValueError(f"Texto deve ter {low} a {high} palavras")
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("Texto inválido ou vazio")
 
 
 def evidence(items, text):

@@ -8,7 +8,7 @@ fb_mode: exclusive
 
 max_attempts: 3
 
-max_chars: 100000
+max_chars: 1000000
 
 max_workers_normas: 4
 

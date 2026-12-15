@@ -2,7 +2,7 @@
 
 Reavalie criticamente a decisão anterior de impacto normativo.
 
-Considere o inteiro teor da norma, sua interpretação, a classificação temática, a descrição da área e as correlações identificadas.
+Considere a interpretação normativa, a classificação temática, a descrição da área, as correlações identificadas e as evidências disponíveis.
 
 Verifique possíveis impactos ignorados ou relações de impacto indevidamente estabelecidas.
 

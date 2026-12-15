@@ -137,14 +137,12 @@ class Pipeline:
         )
 
         if review:
-
             decision = call(
                 "08_revisao_impacto",
                 {
                     **ctx,
                     "CORRELACAO": corr,
-                    "DECISAO": decision,
-                    "INTEIRO_TEOR": text
+                    "DECISAO": decision
                 },
                 lambda x: v.decision(x, text)
             )
