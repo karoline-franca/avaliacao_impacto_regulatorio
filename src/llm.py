@@ -12,8 +12,14 @@ class LLM:
     def call(self, stage, context, validate=lambda x: None):
         prompt = (self.root/'prompts'/f'{stage}.md').read_text(encoding='utf-8')
         payload = json.dumps(context, ensure_ascii=False, sort_keys=True)
+
         if len(payload) > self.config['max_chars']:
-            raise ValueError(f'Contexto excede limite configurado: {stage}; não será truncado.')
+            raise ValueError(
+                f'Contexto excede limite configurado: {stage} | '
+                f'Tamanho recebido: {len(payload):,} caracteres | '
+                f'Limite configurado: {self.config["max_chars"]:,} caracteres | '
+                f'Não será truncado.'
+            )
         key = hashlib.sha256(json.dumps([prompt,payload,self.config['model'],self.config['sdk_factory'],0],ensure_ascii=False).encode()).hexdigest()
         path = self.root/'cache'/f'{key}.json'
         path.parent.mkdir(exist_ok=True)
