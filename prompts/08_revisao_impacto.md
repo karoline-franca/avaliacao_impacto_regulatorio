@@ -24,7 +24,7 @@ As evidências podem ser sintetizadas.
 Retorne exclusivamente um JSON:
 
 {
-    "AVALIACAO_IMPACTO": "IMPACTA ou NAO_IMPACTA",
+    "AVALIACAO_IMPACTO": "<uma das duas classes>",
     "JUSTIFICATIVA": "",
     "EVIDENCIAS": []
 }

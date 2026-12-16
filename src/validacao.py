@@ -1,4 +1,14 @@
+import unicodedata
+
 FB = "FUNCIONAMENTO BANCARIO"
+
+
+def normalize(text):
+    if not isinstance(text, str):
+        raise ValueError("Rótulo inválido")
+    return " ".join(
+        unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().upper().split()
+    )
 
 
 def words(text, low, high):
@@ -28,11 +38,18 @@ def interpretation(x, text):
 def general(x, tax, text):
     seen = set()
 
+    if not isinstance(x["CLASSIFICACOES"], list):
+        raise ValueError("Classificações inválidas")
+
+    names = {normalize(m): m for m in tax}
     for e in x["CLASSIFICACOES"]:
-        macro = e["MACROASSUNTO"]
+        raw = e["MACROASSUNTO"]
+        macro = names.get(normalize(raw))
 
         if macro not in tax or macro in seen:
-            raise ValueError(f"Macroassunto inválido: {macro}")
+            raise ValueError(f"Macroassunto inválido: {raw}")
+
+        e["MACROASSUNTO"] = macro
 
         seen.add(macro)
 
@@ -43,31 +60,12 @@ def general(x, tax, text):
 
 
 def special(x, tax, text):
-    flag = x["FUNCIONAMENTO_BANCARIO"]
-    entries = x["ENQUADRAMENTOS"]
-
-    if type(flag) is not bool or not isinstance(entries, list):
+    if type(x["FUNCIONAMENTO_BANCARIO"]) is not bool:
         raise ValueError("Classificação inválida")
-
-    if flag != bool(entries):
-        raise ValueError("Enquadramento inconsistente")
-
-    for e in entries:
-        macro = e["MACROASSUNTO"]
-        micro = e["MICROASSUNTO"]
-
-        topics = tax[macro]["MICROASSUNTOS"][micro]
-
-        if not e["TOPICOS"] or any(t not in topics for t in e["TOPICOS"]):
-            raise ValueError("Tópicos inválidos")
-
-        evidence(e["EVIDENCIAS"], text)
-
-        if not e["EVIDENCIAS"]:
-            raise ValueError("Enquadramento sem fundamentação")
-
-    if not x["FUNDAMENTACAO"].strip():
-        raise ValueError("Fundamentação ausente")
+    words(x["FUNDAMENTACAO"], 25, 40)
+    evidence(x["EVIDENCIAS"], text)
+    if x["FUNCIONAMENTO_BANCARIO"] and not x["EVIDENCIAS"]:
+        raise ValueError("Enquadramento sem fundamentação")
 
 
 def correlation(x, text, area):
@@ -83,11 +81,13 @@ def correlation(x, text, area):
 
 
 def decision(x, text):
-    if x["AVALIACAO_IMPACTO"] not in ("IMPACTA", "NAO_IMPACTA"):
+    classe = normalize(x["AVALIACAO_IMPACTO"]).replace(" ", "_")
+    if classe not in ("IMPACTA", "NAO_IMPACTA"):
         raise ValueError(
             f"Classificação inválida: {x['AVALIACAO_IMPACTO']!r}"
         )
 
+    x["AVALIACAO_IMPACTO"] = classe
     words(x["JUSTIFICATIVA"], 25, 40)
     evidence(x["EVIDENCIAS"], text)
 

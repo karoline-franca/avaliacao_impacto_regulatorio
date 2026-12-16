@@ -1,4 +1,5 @@
 import json, hashlib, time, importlib
+from uuid import uuid4
 from pathlib import Path
 
 class LLM:
@@ -24,9 +25,12 @@ class LLM:
         path = self.root/'cache'/f'{key}.json'
         path.parent.mkdir(exist_ok=True)
         if path.exists():
-            result = json.loads(path.read_text(encoding='utf-8'))
-            validate(result)
-            return result
+            try:
+                result = json.loads(path.read_text(encoding='utf-8'))
+                validate(result)
+                return result
+            except (ValueError, KeyError, TypeError):
+                pass
         error = ''
         for attempt in range(self.config['max_attempts']):
             try:
@@ -40,7 +44,9 @@ class LLM:
                     result = raw
                 if not isinstance(result,dict): raise ValueError('Esperado objeto JSON')
                 validate(result)
-                tmp = path.with_suffix('.tmp'); tmp.write_text(json.dumps(result,ensure_ascii=False),encoding='utf-8'); tmp.replace(path)
+                tmp = path.with_suffix(f'.{uuid4().hex}.tmp')
+                tmp.write_text(json.dumps(result, ensure_ascii=False), encoding='utf-8')
+                tmp.replace(path)
                 return result
             except Exception as exc:
                 error = str(exc)[:500]

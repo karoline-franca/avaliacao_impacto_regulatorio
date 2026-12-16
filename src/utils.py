@@ -44,7 +44,7 @@ def areas_funcionamento_bancario(path):
 
         id_negocio = str(area["ID_NEGOCIO"]).strip()
 
-        if not id_negocio:
+        if area["ID_NEGOCIO"] is None or not id_negocio:
             raise ValueError("ID_NEGOCIO vazio.")
 
         if id_negocio in out:

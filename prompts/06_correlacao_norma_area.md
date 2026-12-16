@@ -2,7 +2,7 @@
 
 Compare norma e área e classifique IMPACTA ou NAO_IMPACTA para o par norma-área.
 
-Considere a interpretação normativa, os macroassuntos identificados e a descrição da área.
+Considere a interpretação normativa, os macroassuntos identificados, suas descrições e microassuntos como contexto semântico, e a descrição da área.
 
 Avalie as relações entre:
 

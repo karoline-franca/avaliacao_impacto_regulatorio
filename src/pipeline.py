@@ -4,7 +4,11 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import pandas as pd
 
-from tqdm import tqdm
+try:
+    from tqdm import tqdm
+except ImportError:
+    def tqdm(items, **kwargs):
+        return items
 
 from .utils import (
     areas,
@@ -61,10 +65,23 @@ class Pipeline:
             True
         )
 
+        self.general = {
+            v.FB if v.normalize(k) == v.FB else k: value
+            for k, value in self.general.items()
+        }
+
         if v.FB not in self.general:
             raise ValueError(
                 "Funcionamento Bancário ausente da taxonomia geral"
             )
+
+        logging.info(
+            "Taxonomia geral: %d macros | FB: %d macros, %d micros, %d exigências",
+            len(self.general),
+            len(self.special),
+            sum(len(m["MICROASSUNTOS"]) for m in self.special.values()),
+            sum(len(t) for m in self.special.values() for t in m["MICROASSUNTOS"].values())
+        )
 
         self.workers_normas = config["max_workers_normas"]
         self.workers_areas = config["max_workers_areas"]
@@ -89,7 +106,9 @@ class Pipeline:
 
         ctx = {
             "INTERPRETACAO": interp,
-            "ASSUNTOS": subjects,
+            "ASSUNTOS": [
+                {**e, **self.general[e["MACROASSUNTO"]]} for e in subjects
+            ],
             "AREA": area
         }
 
@@ -159,14 +178,9 @@ class Pipeline:
         }
 
 
-    def distribuir_fb(self, id_norma, summary):
+    def distribuir_fb(self, id_norma, summary, fundamento):
 
-        justificativa = (
-            "A norma foi enquadrada na taxonomia especializada "
-            "de Funcionamento Bancário e sua distribuição a esta "
-            "área decorre da regra institucional de encaminhamento "
-            "aplicável às áreas do catálogo específico."
-        )
+        justificativa = fundamento["FUNDAMENTACAO"]
 
         return [
             {
@@ -245,56 +259,77 @@ class Pipeline:
         return rows
 
 
-    def process(self, id_norma, text):
+    def contexto_fb(self, text):
+        return {
+            "INTEIRO_TEOR": text,
+            "DEFINICAO": self.general[v.FB],
+            "TAXONOMIA": self.special
+        }
 
+    def registrar_fb(self, id_norma, stage, resultado):
+        logging.info(
+            "Norma %s | %s | FUNCIONAMENTO_BANCARIO=%s | %s",
+            id_norma, stage, resultado["FUNCIONAMENTO_BANCARIO"],
+            resultado["FUNDAMENTACAO"]
+        )
+
+    def classificar_norma(self, id_norma, text):
         call = self.llm.call
+        ctx = self.contexto_fb(text)
+        f = call(
+            "03_classificacao_funcionamento_bancario",
+            ctx,
+            lambda x: v.special(x, self.special, text)
+        )
+        self.registrar_fb(id_norma, "03", f)
+
+        if f["FUNCIONAMENTO_BANCARIO"]:
+            return f, [], None
 
         interp = call(
             "01_interpretacao_norma",
             {"INTEIRO_TEOR": text},
             lambda x: v.interpretation(x, text)
         )
-
-        base = {"INTERPRETACAO": interp}
-
         g = call(
             "02_classificacao_assuntos",
-            {
-                **base,
-                "TAXONOMIA": self.general
-            },
+            {"INTERPRETACAO": interp, "TAXONOMIA": self.general},
             lambda x: v.general(x, self.general, text)
         )
+        macros = [e["MACROASSUNTO"] for e in g["CLASSIFICACOES"]]
+        logging.info("Norma %s | 02 | %s", id_norma, macros)
 
-        f = call(
-            "03_classificacao_funcionamento_bancario",
-            {
-                **base,
-                "DEFINICAO": self.general[v.FB],
-                "TAXONOMIA": self.special
-            },
-            lambda x: v.special(x, self.special, text)
-        )
-
-        original_g = any(
-            e["MACROASSUNTO"] == v.FB
-            for e in g["CLASSIFICACOES"]
-        )
-
-        original_f = f["FUNCIONAMENTO_BANCARIO"]
-
-        if original_g != original_f:
-
+        if v.FB in macros:
             f = call(
                 "04_consolidacao_classificacao",
-                {
-                    "INTEIRO_TEOR": text,
-                    "GERAL": g,
-                    "ESPECIALIZADA": f,
-                    "TAXONOMIA": self.special
-                },
+                {**ctx, "GERAL": g, "ESPECIALIZADA": f},
                 lambda x: v.special(x, self.special, text)
             )
+            self.registrar_fb(id_norma, "04", f)
+
+        if f["FUNCIONAMENTO_BANCARIO"]:
+            return f, [], interp
+
+        subjects = [e for e in g["CLASSIFICACOES"] if e["MACROASSUNTO"] != v.FB]
+
+        if not subjects:
+            tax = {k: value for k, value in self.general.items() if k != v.FB}
+            g = call(
+                "02_classificacao_assuntos",
+                {"INTERPRETACAO": interp, "TAXONOMIA": tax},
+                lambda x: v.general(x, tax, text)
+            )
+            subjects = g["CLASSIFICACOES"]
+
+        if not subjects:
+            raise ValueError("Nenhum macroassunto válido")
+
+        return f, subjects, interp
+
+    def process(self, id_norma, text):
+
+        call = self.llm.call
+        f, subjects, interp = self.classificar_norma(id_norma, text)
 
         summary = call(
             "05_resumo_norma",
@@ -303,16 +338,7 @@ class Pipeline:
         )["RESUMO"]
 
         if f["FUNCIONAMENTO_BANCARIO"]:
-
-            return self.distribuir_fb(
-                id_norma,
-                summary
-            )
-
-        subjects = [
-            e for e in g["CLASSIFICACOES"]
-            if e["MACROASSUNTO"] != v.FB
-        ]
+            return self.distribuir_fb(id_norma, summary, f)
 
         rows = self.avaliar_areas(
             id_norma,
@@ -330,20 +356,17 @@ class Pipeline:
             f = call(
                 "09_reavaliacao_cobertura",
                 {
-                    "INTEIRO_TEOR": text,
-                    "GERAL": g,
-                    "ESPECIALIZADA": f,
-                    "TAXONOMIA": self.special
+                    **self.contexto_fb(text),
+                    "GERAL": subjects,
+                    "ESPECIALIZADA": f
                 },
                 lambda x: v.special(x, self.special, text)
             )
 
-            if f["FUNCIONAMENTO_BANCARIO"]:
+            self.registrar_fb(id_norma, "09", f)
 
-                return self.distribuir_fb(
-                    id_norma,
-                    summary
-                )
+            if f["FUNCIONAMENTO_BANCARIO"]:
+                return self.distribuir_fb(id_norma, summary, f)
 
             rows = self.avaliar_areas(
                 id_norma,
@@ -418,6 +441,11 @@ class Pipeline:
                             "MOTIVO": str(exc)
                         })
 
+        logging.info("Normas solicitadas: %d | falhas: %d", len(ids), len(errors))
+
+        if errors:
+            logging.warning("O resultado contém somente normas processadas integralmente.")
+
         if not rows:
             raise RuntimeError(
                 "Nenhuma norma processada. Consulte os logs."
@@ -460,6 +488,11 @@ class Pipeline:
         path.parent.mkdir(
             parents=True,
             exist_ok=True
+        )
+
+        logging.info(
+            "Normas FB: %d | Normas convencionais: %d",
+            df_fb["ID_NORMA"].nunique(), df_conv["ID_NORMA"].nunique()
         )
 
         df.to_parquet(
