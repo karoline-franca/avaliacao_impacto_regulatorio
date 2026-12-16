@@ -1,13 +1,19 @@
 import unicodedata
 
+
 FB = "FUNCIONAMENTO BANCARIO"
 
 
 def normalize(text):
     if not isinstance(text, str):
         raise ValueError("Rótulo inválido")
+
     return " ".join(
-        unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().upper().split()
+        unicodedata.normalize("NFKD", text)
+        .encode("ascii", "ignore")
+        .decode()
+        .upper()
+        .split()
     )
 
 
@@ -37,33 +43,36 @@ def interpretation(x, text):
 
 def general(x, tax, text):
     seen = set()
+    names = {normalize(m): m for m in tax}
 
     if not isinstance(x["CLASSIFICACOES"], list):
         raise ValueError("Classificações inválidas")
 
-    names = {normalize(m): m for m in tax}
     for e in x["CLASSIFICACOES"]:
-        raw = e["MACROASSUNTO"]
-        macro = names.get(normalize(raw))
+        macro = names.get(normalize(e["MACROASSUNTO"]))
 
         if macro not in tax or macro in seen:
-            raise ValueError(f"Macroassunto inválido: {raw}")
+            raise ValueError(
+                f"Macroassunto inválido: {e['MACROASSUNTO']}"
+            )
 
         e["MACROASSUNTO"] = macro
-
         seen.add(macro)
 
+        words(e["JUSTIFICATIVA"], 25, 40)
         evidence(e["EVIDENCIAS"], text)
 
         if not e["EVIDENCIAS"]:
-            raise ValueError("Classificação sem fundamentação")
+            raise ValueError("Classificação sem evidências")
 
 
 def special(x, tax, text):
     if type(x["FUNCIONAMENTO_BANCARIO"]) is not bool:
         raise ValueError("Classificação inválida")
+
     words(x["FUNDAMENTACAO"], 25, 40)
     evidence(x["EVIDENCIAS"], text)
+
     if x["FUNCIONAMENTO_BANCARIO"] and not x["EVIDENCIAS"]:
         raise ValueError("Enquadramento sem fundamentação")
 
@@ -82,14 +91,14 @@ def correlation(x, text, area):
 
 def decision(x, text):
     classe = normalize(x["AVALIACAO_IMPACTO"]).replace(" ", "_")
+
     if classe not in ("IMPACTA", "NAO_IMPACTA"):
-        raise ValueError(
-            f"Classificação inválida: {x['AVALIACAO_IMPACTO']!r}"
-        )
+        raise ValueError(f"Classificação inválida: {classe}")
 
     x["AVALIACAO_IMPACTO"] = classe
+
     words(x["JUSTIFICATIVA"], 25, 40)
     evidence(x["EVIDENCIAS"], text)
 
-    if x["AVALIACAO_IMPACTO"] == "IMPACTA" and not x["EVIDENCIAS"]:
+    if classe == "IMPACTA" and not x["EVIDENCIAS"]:
         raise ValueError("Impacto sem fundamentação")
